@@ -4,7 +4,7 @@ enable_testing()
 
 message(STATUS $ENV{PKG_CONFIG_PATH})
 find_package(PkgConfig REQUIRED)
-pkg_search_module(FUSE REQUIRED IMPORTED_TARGET fuse3>=3.17)
+pkg_search_module(FUSE REQUIRED IMPORTED_TARGET fuse3>=3.18)
 message(STATUS "FUSE_FOUND: ${FUSE_FOUND}")
 message(STATUS "FUSE_VERSION: ${FUSE_VERSION}")
 message(STATUS "FUSE_LIBRARIES: ${FUSE_LIBRARIES}")
