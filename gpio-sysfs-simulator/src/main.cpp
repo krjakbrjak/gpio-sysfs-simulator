@@ -8,8 +8,8 @@
 #include <iostream>
 #include <mutex>
 #include <regex>
+#include <poll.h>
 #include <string>
-#include <sys/epoll.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -25,30 +25,30 @@ const std::string EXPORT_PATH = "/export";
 const std::string UNEXPORT_PATH = "/unexport";
 
 std::mutex g_mutex;
+
 /**
- * Maps path to poll handles.
+ * Poll state of one open file, keyed by the id stored in fuse_file_info::fh.
  */
-std::unordered_map<std::string, fuse_pollhandle *> poll_handles;
-/**
- * Stores true if the value of the pin (under path) was modified.
- */
-std::unordered_map<std::string, bool> poll_ready;
+struct Watcher {
+    std::string path;
+    fuse_pollhandle *handle = nullptr;
+    bool ready = false;
+};
+
+std::unordered_map<uint64_t, Watcher> watchers;
+uint64_t next_fh = 0;
 
 void notify(const std::string &path) {
-    if (poll_handles.count(path)) {
-        auto ph = poll_handles[path];
-        poll_ready[path] = true;
-        ::fuse_notify_poll(ph);
+    for (auto &[fh, watcher] : watchers) {
+        if (watcher.path == path) {
+            watcher.ready = true;
+            if (watcher.handle) {
+                ::fuse_notify_poll(watcher.handle);
+                ::fuse_pollhandle_destroy(watcher.handle);
+                watcher.handle = nullptr;
+            }
+        }
     }
-}
-
-unsigned set_events(const std::string &path, unsigned events) {
-    if (poll_ready[path]) {
-        poll_ready[path] = false;
-        return events;
-    }
-
-    return 0;
 }
 
 int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
@@ -203,18 +203,52 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
     return -1;
 }
 
+int do_open(const char *path, struct fuse_file_info *fi) {
+    std::lock_guard<std::mutex> lock{g_mutex};
+
+    fi->fh = ++next_fh;
+    watchers[fi->fh] = Watcher{path};
+
+    return 0;
+}
+
+int do_release(const char *path, struct fuse_file_info *fi) {
+    std::lock_guard<std::mutex> lock{g_mutex};
+
+    if (auto it = watchers.find(fi->fh); it != watchers.end()) {
+        if (it->second.handle) {
+            ::fuse_pollhandle_destroy(it->second.handle);
+        }
+        watchers.erase(it);
+    }
+
+    return 0;
+}
+
 int do_poll(const char *path, struct fuse_file_info *fi,
             struct fuse_pollhandle *ph, unsigned *reventsp) {
     std::lock_guard<std::mutex> lock{g_mutex};
 
-    if (ph != NULL) {
-        if (poll_handles.count(path) != 0) {
-            ::fuse_pollhandle_destroy(poll_handles[path]);
+    auto it = watchers.find(fi->fh);
+    if (it == watchers.end()) {
+        if (ph != NULL) {
+            ::fuse_pollhandle_destroy(ph);
         }
-        poll_handles[path] = ph;
+        return 0;
     }
 
-    *reventsp |= set_events(path, EPOLLET | EPOLLIN);
+    auto &watcher = it->second;
+    if (ph != NULL) {
+        if (watcher.handle) {
+            ::fuse_pollhandle_destroy(watcher.handle);
+        }
+        watcher.handle = ph;
+    }
+
+    if (watcher.ready) {
+        watcher.ready = false;
+        *reventsp |= POLLIN;
+    }
 
     return 0;
 }
@@ -225,8 +259,10 @@ int main(int argc, char *argv[]) {
 
     fuse_operations operations = {
         .getattr = do_getattr,
+        .open = do_open,
         .read = do_read,
         .write = do_write,
+        .release = do_release,
         .readdir = do_readdir,
         .poll = do_poll,
     };
