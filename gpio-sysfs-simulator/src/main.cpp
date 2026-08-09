@@ -1,17 +1,21 @@
 #define FUSE_USE_VERSION 34
 
 #include "driver.h"
+#include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <fuse3/fuse.h>
 #include <mutex>
+#include <optional>
 #include <poll.h>
 #include <regex>
 #include <spdlog/cfg/env.h>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <unordered_map>
 
@@ -24,6 +28,27 @@ const std::string EXPORT = "export";
 const std::string UNEXPORT = "unexport";
 const std::string EXPORT_PATH = "/export";
 const std::string UNEXPORT_PATH = "/unexport";
+
+std::string_view to_view(const std::ssub_match &match) {
+    return {match.first, match.second};
+}
+
+std::optional<int> to_int(std::string_view text) {
+    // Strip surrounding whitespace, e.g. the newline appended by echo
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) {
+        text.remove_suffix(1);
+    }
+
+    int value{};
+    auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (ec != std::errc{} || ptr != text.data() + text.size()) {
+        return std::nullopt;
+    }
+    return value;
+}
 
 /**
  * Poll state of one open file, keyed by the id stored in fuse_file_info::fh.
@@ -88,35 +113,40 @@ int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
         return 0;
     }
 
-    try {
-        if (std::smatch match; std::regex_search(filename, match, GPIO_PATTERN)) {
-            if (!driver.is_exported(std::stoi(match[1]))) {
-                return -ENOENT;
-            }
-            st->st_mode = S_IFDIR | 0755;
-            st->st_nlink = 2;
-            return 0;
-        } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
-            auto pin = std::stoi(match[1]);
-            if (!driver.is_exported(pin)) {
-                return -ENOENT;
-            }
-            st->st_mode = S_IFREG | 0644;
-            st->st_nlink = 1;
-            st->st_size = std::to_string(driver.get_value(pin)).size();
-            return 0;
-        } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
-            auto pin = std::stoi(match[1]);
-            if (!driver.is_exported(pin)) {
-                return -ENOENT;
-            }
-            st->st_mode = S_IFREG | 0644;
-            st->st_nlink = 1;
-            st->st_size = ::gpio::to_string(driver.get_direction(pin)).size();
-            return 0;
+    if (std::smatch match; std::regex_search(filename, match, GPIO_PATTERN)) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin || !driver.is_exported(*pin)) {
+            return -ENOENT;
         }
-    } catch (...) {
-        return -ENOENT;
+        st->st_mode = S_IFDIR | 0755;
+        st->st_nlink = 2;
+        return 0;
+    } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin) {
+            return -ENOENT;
+        }
+        auto value = driver.get_value(*pin);
+        if (!value) {
+            return -ENOENT;
+        }
+        st->st_mode = S_IFREG | 0644;
+        st->st_nlink = 1;
+        st->st_size = std::to_string(*value).size();
+        return 0;
+    } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin) {
+            return -ENOENT;
+        }
+        auto direction = driver.get_direction(*pin);
+        if (!direction) {
+            return -ENOENT;
+        }
+        st->st_mode = S_IFREG | 0644;
+        st->st_nlink = 1;
+        st->st_size = ::gpio::to_string(*direction).size();
+        return 0;
     }
 
     return -ENOENT;
@@ -158,20 +188,30 @@ int do_read(const char *path, char *buffer, size_t size, off_t offset, struct fu
         return 0;
     }
 
-    try {
-        if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
-            auto pin = std::stoi(match[1]);
-            auto value = std::to_string(driver.get_value(pin));
-            memcpy(buffer, value.c_str(), value.size());
-            return value.size();
-        } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
-            auto pin = std::stoi(match[1]);
-            auto value = ::gpio::to_string(driver.get_direction(pin));
-            memcpy(buffer, value.c_str(), value.size());
-            return value.size();
+    if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin) {
+            return -ENOENT;
         }
-    } catch (...) {
-        return -ENOENT;
+        auto value = driver.get_value(*pin);
+        if (!value) {
+            return -ENOENT;
+        }
+        auto text = std::to_string(*value);
+        memcpy(buffer, text.c_str(), text.size());
+        return text.size();
+    } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin) {
+            return -ENOENT;
+        }
+        auto direction = driver.get_direction(*pin);
+        if (!direction) {
+            return -ENOENT;
+        }
+        auto text = ::gpio::to_string(*direction);
+        memcpy(buffer, text.data(), text.size());
+        return text.size();
     }
 
     return -ENOENT;
@@ -185,73 +225,72 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
     std::string filename{path};
     auto &driver = context.driver;
     if (filename == EXPORT_PATH) {
-        try {
-            auto pin = std::stoi(std::string{buffer, buffer + size});
-            if (pin < 0) {
-                spdlog::warn("Cannot export pin {}: invalid pin number", pin);
-                return -EINVAL;
-            }
-            if (driver.is_exported(pin)) {
-                spdlog::warn("Cannot export pin {}: already exported", pin);
-                return -EBUSY;
-            }
-            driver.export_pin(pin);
-            spdlog::info("Exported pin {}", pin);
-            return size;
-        } catch (...) {
+        auto pin = to_int({buffer, size});
+        if (!pin || *pin < 0) {
             spdlog::warn("Invalid write to export");
             return -EINVAL;
         }
+        if (!driver.export_pin(*pin)) {
+            spdlog::warn("Cannot export pin {}: already exported", *pin);
+            return -EBUSY;
+        }
+        spdlog::info("Exported pin {}", *pin);
+        return size;
     } else if (filename == UNEXPORT_PATH) {
-        try {
-            auto pin = std::stoi(std::string{buffer, buffer + size});
-            if (pin < 0 || !driver.is_exported(pin)) {
-                spdlog::warn("Cannot unexport pin {}: not exported", pin);
-                return -EINVAL;
-            }
-            driver.unexport_pin(pin);
-            spdlog::info("Unexported pin {}", pin);
-            return size;
-        } catch (...) {
+        auto pin = to_int({buffer, size});
+        if (!pin || *pin < 0) {
             spdlog::warn("Invalid write to unexport");
             return -EINVAL;
         }
+        if (!driver.unexport_pin(*pin)) {
+            spdlog::warn("Cannot unexport pin {}: not exported", *pin);
+            return -EINVAL;
+        }
+        spdlog::info("Unexported pin {}", *pin);
+        return size;
     } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
-        try {
-            auto pin = std::stoi(match[1]);
-            if (!driver.is_exported(pin)) {
-                return -ENOENT;
-            }
-            if (driver.get_direction(pin) == ::gpio::Direction::Input) {
-                spdlog::warn("Cannot set value of pin {}: configured as input", pin);
-                return -EPERM;
-            }
-            if (auto value = std::stoi(std::string{buffer, buffer + size}); driver.get_value(pin) != value) {
-                driver.set_value(pin, value);
-                spdlog::debug("Pin {} value set to {}", pin, value);
-                notify(context, path);
-            }
-            return size;
-        } catch (...) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin) {
+            return -ENOENT;
+        }
+        auto direction = driver.get_direction(*pin);
+        if (!direction) {
+            return -ENOENT;
+        }
+        if (*direction == ::gpio::Direction::Input) {
+            spdlog::warn("Cannot set value of pin {}: configured as input", *pin);
+            return -EPERM;
+        }
+        auto value = to_int({buffer, size});
+        if (!value) {
             spdlog::warn("Invalid value written to {}", filename);
             return -EINVAL;
         }
+        if (auto new_value = *value != 0; driver.get_value(*pin) != new_value &&
+                                          driver.set_value(*pin, new_value)) {
+            spdlog::debug("Pin {} value set to {}", *pin, new_value);
+            notify(context, path);
+        }
+        return size;
     } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
-        try {
-            auto pin = std::stoi(match[1]);
-            if (!driver.is_exported(pin)) {
-                return -ENOENT;
-            }
-            if (auto value = ::gpio::from_string(buffer, size); driver.get_direction(pin) != value) {
-                driver.set_direction(pin, value);
-                spdlog::debug("Pin {} direction set to {}", pin, ::gpio::to_string(value));
-                notify(context, path);
-            }
-            return size;
-        } catch (...) {
+        auto pin = to_int(to_view(match[1]));
+        if (!pin) {
+            return -ENOENT;
+        }
+        auto current = driver.get_direction(*pin);
+        if (!current) {
+            return -ENOENT;
+        }
+        auto direction = ::gpio::from_string({buffer, size});
+        if (!direction) {
             spdlog::warn("Invalid direction written to {}", filename);
             return -EINVAL;
         }
+        if (*current != *direction && driver.set_direction(*pin, *direction)) {
+            spdlog::debug("Pin {} direction set to {}", *pin, ::gpio::to_string(*direction));
+            notify(context, path);
+        }
+        return size;
     }
 
     return -ENOENT;
