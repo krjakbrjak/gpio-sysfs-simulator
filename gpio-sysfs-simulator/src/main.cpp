@@ -83,7 +83,7 @@ int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
     if (filename == EXPORT_PATH || filename == UNEXPORT_PATH) {
         st->st_mode = S_IFREG | 0644;
         st->st_nlink = 1;
-        st->st_size = 1024;
+        st->st_size = 0;
         return 0;
     }
 
@@ -95,14 +95,23 @@ int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
             st->st_mode = S_IFDIR | 0755;
             st->st_nlink = 2;
             return 0;
-        } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN) ||
-                                      std::regex_search(filename, match, DIRECTION_PATTERN)) {
-            if (!driver.is_exported(std::stoi(match[1]))) {
+        } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
+            auto pin = std::stoi(match[1]);
+            if (!driver.is_exported(pin)) {
                 return -ENOENT;
             }
             st->st_mode = S_IFREG | 0644;
             st->st_nlink = 1;
-            st->st_size = 1024;
+            st->st_size = std::to_string(driver.get_value(pin)).size();
+            return 0;
+        } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
+            auto pin = std::stoi(match[1]);
+            if (!driver.is_exported(pin)) {
+                return -ENOENT;
+            }
+            st->st_mode = S_IFREG | 0644;
+            st->st_nlink = 1;
+            st->st_size = ::gpio::to_string(driver.get_direction(pin)).size();
             return 0;
         }
     } catch (...) {
