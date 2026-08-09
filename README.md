@@ -44,7 +44,7 @@ cmake --build build --parallel
 ### Run the Simulator
 
 ```sh
-export LD_LIBRARY_PATH=$(pwd)/build/INSTALLDIR/lib/x86_64-linux-gnu
+export LD_LIBRARY_PATH=$(pwd)/build/INSTALLDIR/lib
 $(pwd)/build/INSTALLDIR/bin/gpio-sysfs-simulator <mount-point>
 ```
 

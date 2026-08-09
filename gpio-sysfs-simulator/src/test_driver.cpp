@@ -69,8 +69,3 @@ TEST(DriverTest, SetValueThrowsIfInput) {
     EXPECT_THROW(drv.set_value(8, true), std::runtime_error);
     drv.unexport_pin(8);
 }
-
-int main(int argc, char **argv) {
-    ::testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
-}

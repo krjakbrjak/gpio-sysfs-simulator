@@ -41,7 +41,7 @@ ExternalProject_Add(fuse3
     GIT_TAG fuse-3.18.2
     GIT_PROGRESS true
     # utils=false: use the system setuid fusermount3 instead of installing our own
-    CONFIGURE_COMMAND cd <BINARY_DIR> && meson setup <SOURCE_DIR> --prefix=${CMAKE_INSTALL_PREFIX} --buildtype=${MESON_BUILD_TYPE} -Dutils=false -Dexamples=false -Dtests=false --reconfigure
+    CONFIGURE_COMMAND cd <BINARY_DIR> && meson setup <SOURCE_DIR> --prefix=${CMAKE_INSTALL_PREFIX} --buildtype=${MESON_BUILD_TYPE} --libdir=lib -Dutils=false -Dexamples=false -Dtests=false --reconfigure
     BUILD_COMMAND cd <BINARY_DIR> && ninja
     INSTALL_COMMAND cd <BINARY_DIR> && ninja install
     TEST_COMMAND ""
@@ -53,7 +53,7 @@ ExternalProject_Add(gpio_sysfs_simulator
         fuse3
         gtest
     SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/gpio-sysfs-simulator
-    CMAKE_COMMAND ${CMAKE_COMMAND} -E env PKG_CONFIG_PATH=${CMAKE_INSTALL_PREFIX}/lib/x86_64-linux-gnu/pkgconfig -- ${CMAKE_COMMAND}
+    CMAKE_COMMAND ${CMAKE_COMMAND} -E env PKG_CONFIG_PATH=${CMAKE_INSTALL_PREFIX}/lib/pkgconfig -- ${CMAKE_COMMAND}
     TEST_COMMAND cd <BINARY_DIR> && ctest -V
     CMAKE_ARGS
         -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}

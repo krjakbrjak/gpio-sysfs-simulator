@@ -1,14 +1,7 @@
 #include "driver.h"
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <locale>
-#include <spdlog/spdlog.h>
-#include <sys/stat.h>
-#include <sys/types.h>
+#include <stdexcept>
 
 namespace {
 inline void ltrim(std::string &s) {
