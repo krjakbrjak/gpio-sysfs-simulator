@@ -264,7 +264,8 @@ int do_poll(const char *path, struct fuse_file_info *fi,
 
     if (watcher.ready) {
         watcher.ready = false;
-        *reventsp |= POLLIN;
+        // POLLPRI | POLLERR is how the real sysfs signals GPIO edges
+        *reventsp |= POLLIN | POLLPRI | POLLERR;
     }
 
     return 0;
