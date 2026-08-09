@@ -26,11 +26,12 @@ This project provides a GPIO Sysfs simulator implemented in C++ using the libfus
 - C++ compiler
 - CMake
 - Meson (required for building libfuse)
+- fuse3 (provides the setuid `fusermount3` helper needed to mount as an unprivileged user)
 
 Install Meson and Ninja (example for Debian-based systems):
 
 ```sh
-sudo apt install ninja-build meson
+sudo apt install ninja-build meson fuse3
 ```
 
 ### Build the Project
