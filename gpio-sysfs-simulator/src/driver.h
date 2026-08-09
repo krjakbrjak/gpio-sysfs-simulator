@@ -1,6 +1,6 @@
 #pragma once
 
-#include <mutex>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,9 +29,10 @@ private:
 
 class Driver {
 public:
-    static Driver &get();
+    Driver() = default;
 
-    ~Driver();
+    Driver(const Driver &) = delete;
+    Driver &operator=(const Driver &) = delete;
 
     void export_pin(uint32_t pin);
     void unexport_pin(uint32_t pin);
@@ -46,16 +47,6 @@ public:
     std::vector<uint32_t> get_pins() const;
 
 private:
-    Driver();
-
-    Driver(const Driver &) = delete;
-    Driver &operator=(const Driver &) = delete;
-
-    static void create();
-
-    static std::once_flag s_once;
-    static Driver *s_instance;
-
-    mutable std::unordered_map<uint32_t, Pin> m_pins;
+    std::unordered_map<uint32_t, Pin> m_pins;
 };
 } // namespace gpio

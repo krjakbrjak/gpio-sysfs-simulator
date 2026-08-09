@@ -76,26 +76,6 @@ bool Pin::get_value() const {
     return m_value;
 }
 
-Driver *Driver::s_instance = nullptr;
-std::once_flag Driver::s_once;
-
-Driver &Driver::get() {
-    std::call_once(s_once, &Driver::create);
-    return *s_instance;
-}
-
-void Driver::create() {
-    s_instance = new Driver{};
-}
-
-Driver::Driver() = default;
-
-Driver::~Driver() {
-    for (auto [number, pin] : m_pins) {
-        unexport_pin(number);
-    }
-}
-
 void Driver::export_pin(uint32_t pin) {
     m_pins[pin] = Pin{};
     set_direction(pin, Direction::Output);

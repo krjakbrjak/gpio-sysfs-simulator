@@ -24,8 +24,6 @@ const std::string UNEXPORT = "unexport";
 const std::string EXPORT_PATH = "/export";
 const std::string UNEXPORT_PATH = "/unexport";
 
-std::mutex g_mutex;
-
 /**
  * Poll state of one open file, keyed by the id stored in fuse_file_info::fh.
  */
@@ -35,11 +33,23 @@ struct Watcher {
     bool ready = false;
 };
 
-std::unordered_map<uint64_t, Watcher> watchers;
-uint64_t next_fh = 0;
+/**
+ * Passed to fuse_main() as user data and available in every filesystem
+ * operation via fuse_get_context()->private_data.
+ */
+struct Context {
+    std::mutex mutex;
+    ::gpio::Driver driver;
+    std::unordered_map<uint64_t, Watcher> watchers;
+    uint64_t next_fh = 0;
+};
 
-void notify(const std::string &path) {
-    for (auto &[fh, watcher] : watchers) {
+Context &get_context() {
+    return *static_cast<Context *>(::fuse_get_context()->private_data);
+}
+
+void notify(Context &context, const std::string &path) {
+    for (auto &[fh, watcher] : context.watchers) {
         if (watcher.path == path) {
             watcher.ready = true;
             if (watcher.handle) {
@@ -52,7 +62,8 @@ void notify(const std::string &path) {
 }
 
 int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
     st->st_uid = getuid();
     st->st_gid = getgid();
@@ -60,7 +71,7 @@ int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
     st->st_mtime = time(NULL);
 
     std::string filename{path};
-    auto &driver = ::gpio::Driver::get();
+    auto &driver = context.driver;
 
     if (filename == "/") {
         st->st_mode = S_IFDIR | 0755;
@@ -104,13 +115,14 @@ int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
 int do_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
                off_t offset, struct fuse_file_info *fi,
                enum fuse_readdir_flags flags) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
     filler(buffer, ".", NULL, 0, FUSE_FILL_DIR_PLUS);
     filler(buffer, "..", NULL, 0, FUSE_FILL_DIR_PLUS);
 
     std::string filename{path};
-    auto &driver = ::gpio::Driver::get();
+    auto &driver = context.driver;
     if (filename == "/") {
         filler(buffer, EXPORT.c_str(), NULL, 0, FUSE_FILL_DIR_PLUS);
         filler(buffer, UNEXPORT.c_str(), NULL, 0, FUSE_FILL_DIR_PLUS);
@@ -126,10 +138,11 @@ int do_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
 }
 
 int do_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
     std::string filename{path};
-    auto &driver = ::gpio::Driver::get();
+    auto &driver = context.driver;
     if (filename == EXPORT_PATH || filename == UNEXPORT_PATH) {
         memcpy(buffer, "", 0);
         return 0;
@@ -156,10 +169,11 @@ int do_read(const char *path, char *buffer, size_t size, off_t offset, struct fu
 
 int do_write(const char *path, const char *buffer, size_t size, off_t offset,
              struct fuse_file_info *fi) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
     std::string filename{path};
-    auto &driver = ::gpio::Driver::get();
+    auto &driver = context.driver;
     if (filename == EXPORT_PATH) {
         try {
             auto pin = std::stoi(std::string{buffer, buffer + size});
@@ -181,7 +195,7 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
             auto pin = std::stoi(match[1]);
             if (auto value = std::stoi(std::string{buffer, buffer + size}); driver.get_value(pin) != value) {
                 driver.set_value(pin, value);
-                notify(path);
+                notify(context, path);
             }
             return size;
         } catch (...) {
@@ -192,7 +206,7 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
             auto pin = std::stoi(match[1]);
             if (auto value = ::gpio::from_string(buffer, size); driver.get_direction(pin) != value) {
                 driver.set_direction(pin, value);
-                notify(path);
+                notify(context, path);
             }
             return size;
         } catch (...) {
@@ -204,22 +218,24 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
 }
 
 int do_open(const char *path, struct fuse_file_info *fi) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
-    fi->fh = ++next_fh;
-    watchers[fi->fh] = Watcher{path};
+    fi->fh = ++context.next_fh;
+    context.watchers[fi->fh] = Watcher{path};
 
     return 0;
 }
 
 int do_release(const char *path, struct fuse_file_info *fi) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
-    if (auto it = watchers.find(fi->fh); it != watchers.end()) {
+    if (auto it = context.watchers.find(fi->fh); it != context.watchers.end()) {
         if (it->second.handle) {
             ::fuse_pollhandle_destroy(it->second.handle);
         }
-        watchers.erase(it);
+        context.watchers.erase(it);
     }
 
     return 0;
@@ -227,10 +243,11 @@ int do_release(const char *path, struct fuse_file_info *fi) {
 
 int do_poll(const char *path, struct fuse_file_info *fi,
             struct fuse_pollhandle *ph, unsigned *reventsp) {
-    std::lock_guard<std::mutex> lock{g_mutex};
+    auto &context = get_context();
+    std::lock_guard<std::mutex> lock{context.mutex};
 
-    auto it = watchers.find(fi->fh);
-    if (it == watchers.end()) {
+    auto it = context.watchers.find(fi->fh);
+    if (it == context.watchers.end()) {
         if (ph != NULL) {
             ::fuse_pollhandle_destroy(ph);
         }
@@ -267,5 +284,6 @@ int main(int argc, char *argv[]) {
         .poll = do_poll,
     };
 
-    return fuse_main(argc, argv, &operations, NULL);
+    Context context;
+    return fuse_main(argc, argv, &operations, &context);
 }

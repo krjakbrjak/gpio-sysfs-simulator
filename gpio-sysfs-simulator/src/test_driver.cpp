@@ -29,7 +29,7 @@ TEST(PinTest, ValueSetThrowsIfInput) {
 }
 
 TEST(DriverTest, ExportUnexportPin) {
-    Driver &drv = Driver::get();
+    Driver drv;
     drv.export_pin(5);
     EXPECT_TRUE(drv.is_exported(5));
     auto pins = drv.get_pins();
@@ -41,7 +41,7 @@ TEST(DriverTest, ExportUnexportPin) {
 }
 
 TEST(DriverTest, SetGetDirectionValue) {
-    Driver &drv = Driver::get();
+    Driver drv;
     drv.export_pin(7);
     drv.set_direction(7, Direction::Input);
     EXPECT_EQ(drv.get_direction(7), Direction::Input);
@@ -55,7 +55,7 @@ TEST(DriverTest, SetGetDirectionValue) {
 }
 
 TEST(DriverTest, AccessToUnexportedPinThrows) {
-    Driver &drv = Driver::get();
+    Driver drv;
     EXPECT_THROW(drv.get_value(12345), std::out_of_range);
     EXPECT_THROW(drv.get_direction(12345), std::out_of_range);
     EXPECT_THROW(drv.set_value(12345, true), std::out_of_range);
@@ -63,7 +63,7 @@ TEST(DriverTest, AccessToUnexportedPinThrows) {
 }
 
 TEST(DriverTest, SetValueThrowsIfInput) {
-    Driver &drv = Driver::get();
+    Driver drv;
     drv.export_pin(8);
     drv.set_direction(8, Direction::Input);
     EXPECT_THROW(drv.set_value(8, true), std::runtime_error);
