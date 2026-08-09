@@ -60,17 +60,45 @@ int do_getattr(const char *path, struct stat *st, fuse_file_info *) {
     st->st_mtime = time(NULL);
 
     std::string filename{path};
-    if (std::smatch match; std::regex_search(filename, match, GPIO_PATTERN) || filename == "/") {
+    auto &driver = ::gpio::Driver::get();
+
+    if (filename == "/") {
         st->st_mode = S_IFDIR | 0755;
         // On Linux the number of links to a directory is always 2 + n, because of '.' and '..'
         st->st_nlink = 2;
-    } else {
+        return 0;
+    }
+
+    if (filename == EXPORT_PATH || filename == UNEXPORT_PATH) {
         st->st_mode = S_IFREG | 0644;
         st->st_nlink = 1;
         st->st_size = 1024;
+        return 0;
     }
 
-    return 0;
+    try {
+        if (std::smatch match; std::regex_search(filename, match, GPIO_PATTERN)) {
+            if (!driver.is_exported(std::stoi(match[1]))) {
+                return -ENOENT;
+            }
+            st->st_mode = S_IFDIR | 0755;
+            st->st_nlink = 2;
+            return 0;
+        } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN) ||
+                                      std::regex_search(filename, match, DIRECTION_PATTERN)) {
+            if (!driver.is_exported(std::stoi(match[1]))) {
+                return -ENOENT;
+            }
+            st->st_mode = S_IFREG | 0644;
+            st->st_nlink = 1;
+            st->st_size = 1024;
+            return 0;
+        }
+    } catch (...) {
+        return -ENOENT;
+    }
+
+    return -ENOENT;
 }
 
 int do_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,

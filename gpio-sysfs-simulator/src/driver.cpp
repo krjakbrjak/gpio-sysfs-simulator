@@ -106,6 +106,10 @@ void Driver::unexport_pin(uint32_t pin) {
     m_pins.erase(pin);
 }
 
+bool Driver::is_exported(uint32_t pin) const {
+    return m_pins.count(pin) != 0;
+}
+
 void Driver::set_direction(uint32_t pin, Direction direction) {
     m_pins.at(pin).set_direction(direction);
 }

@@ -31,9 +31,11 @@ TEST(PinTest, ValueSetThrowsIfInput) {
 TEST(DriverTest, ExportUnexportPin) {
     Driver &drv = Driver::get();
     drv.export_pin(5);
+    EXPECT_TRUE(drv.is_exported(5));
     auto pins = drv.get_pins();
     EXPECT_NE(std::find(pins.begin(), pins.end(), static_cast<uint32_t>(5)), pins.end());
     drv.unexport_pin(5);
+    EXPECT_FALSE(drv.is_exported(5));
     pins = drv.get_pins();
     EXPECT_EQ(std::find(pins.begin(), pins.end(), static_cast<uint32_t>(5)), pins.end());
 }

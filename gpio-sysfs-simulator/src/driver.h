@@ -35,6 +35,7 @@ public:
 
     void export_pin(uint32_t pin);
     void unexport_pin(uint32_t pin);
+    bool is_exported(uint32_t pin) const;
 
     void set_direction(uint32_t pin, Direction direction);
     Direction get_direction(uint32_t pin) const;
