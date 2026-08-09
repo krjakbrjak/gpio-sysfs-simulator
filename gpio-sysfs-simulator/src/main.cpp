@@ -1,6 +1,7 @@
 #define FUSE_USE_VERSION 34
 
 #include "driver.h"
+#include <cerrno>
 #include <cstring>
 #include <spdlog/spdlog.h>
 #include <fuse3/fuse.h>
@@ -104,16 +105,22 @@ int do_read(const char *path, char *buffer, size_t size, off_t offset, struct fu
     if (filename == EXPORT_PATH || filename == UNEXPORT_PATH) {
         memcpy(buffer, "", 0);
         return 0;
-    } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
-        auto pin = std::stoi(match[1]);
-        auto value = std::to_string(driver.get_value(pin));
-        memcpy(buffer, value.c_str(), value.size());
-        return 1;
-    } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
-        auto pin = std::stoi(match[1]);
-        auto value = ::gpio::to_string(driver.get_direction(pin));
-        memcpy(buffer, value.c_str(), value.size());
-        return value.size();
+    }
+
+    try {
+        if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
+            auto pin = std::stoi(match[1]);
+            auto value = std::to_string(driver.get_value(pin));
+            memcpy(buffer, value.c_str(), value.size());
+            return value.size();
+        } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
+            auto pin = std::stoi(match[1]);
+            auto value = ::gpio::to_string(driver.get_direction(pin));
+            memcpy(buffer, value.c_str(), value.size());
+            return value.size();
+        }
+    } catch (...) {
+        return -ENOENT;
     }
 
     return -1;

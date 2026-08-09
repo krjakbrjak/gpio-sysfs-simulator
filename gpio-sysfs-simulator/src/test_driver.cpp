@@ -1,6 +1,7 @@
 #include "driver.h"
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <stdexcept>
 
 using namespace gpio;
 
@@ -49,6 +50,14 @@ TEST(DriverTest, SetGetDirectionValue) {
     drv.set_value(7, false);
     EXPECT_FALSE(drv.get_value(7));
     drv.unexport_pin(7);
+}
+
+TEST(DriverTest, AccessToUnexportedPinThrows) {
+    Driver &drv = Driver::get();
+    EXPECT_THROW(drv.get_value(12345), std::out_of_range);
+    EXPECT_THROW(drv.get_direction(12345), std::out_of_range);
+    EXPECT_THROW(drv.set_value(12345, true), std::out_of_range);
+    EXPECT_THROW(drv.set_direction(12345, Direction::Input), std::out_of_range);
 }
 
 TEST(DriverTest, SetValueThrowsIfInput) {
