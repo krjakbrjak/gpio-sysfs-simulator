@@ -2,15 +2,16 @@
 
 #include "driver.h"
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
-#include <spdlog/spdlog.h>
+#include <ctime>
 #include <fuse3/fuse.h>
-#include <iostream>
 #include <mutex>
-#include <regex>
 #include <poll.h>
+#include <regex>
+#include <spdlog/cfg/env.h>
+#include <spdlog/spdlog.h>
 #include <string>
-#include <sys/types.h>
 #include <unistd.h>
 #include <unordered_map>
 
@@ -187,25 +188,32 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
         try {
             auto pin = std::stoi(std::string{buffer, buffer + size});
             if (pin < 0) {
+                spdlog::warn("Cannot export pin {}: invalid pin number", pin);
                 return -EINVAL;
             }
             if (driver.is_exported(pin)) {
+                spdlog::warn("Cannot export pin {}: already exported", pin);
                 return -EBUSY;
             }
             driver.export_pin(pin);
+            spdlog::info("Exported pin {}", pin);
             return size;
         } catch (...) {
+            spdlog::warn("Invalid write to export");
             return -EINVAL;
         }
     } else if (filename == UNEXPORT_PATH) {
         try {
             auto pin = std::stoi(std::string{buffer, buffer + size});
             if (pin < 0 || !driver.is_exported(pin)) {
+                spdlog::warn("Cannot unexport pin {}: not exported", pin);
                 return -EINVAL;
             }
             driver.unexport_pin(pin);
+            spdlog::info("Unexported pin {}", pin);
             return size;
         } catch (...) {
+            spdlog::warn("Invalid write to unexport");
             return -EINVAL;
         }
     } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
@@ -215,14 +223,17 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
                 return -ENOENT;
             }
             if (driver.get_direction(pin) == ::gpio::Direction::Input) {
+                spdlog::warn("Cannot set value of pin {}: configured as input", pin);
                 return -EPERM;
             }
             if (auto value = std::stoi(std::string{buffer, buffer + size}); driver.get_value(pin) != value) {
                 driver.set_value(pin, value);
+                spdlog::debug("Pin {} value set to {}", pin, value);
                 notify(context, path);
             }
             return size;
         } catch (...) {
+            spdlog::warn("Invalid value written to {}", filename);
             return -EINVAL;
         }
     } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
@@ -233,10 +244,12 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
             }
             if (auto value = ::gpio::from_string(buffer, size); driver.get_direction(pin) != value) {
                 driver.set_direction(pin, value);
+                spdlog::debug("Pin {} direction set to {}", pin, ::gpio::to_string(value));
                 notify(context, path);
             }
             return size;
         } catch (...) {
+            spdlog::warn("Invalid direction written to {}", filename);
             return -EINVAL;
         }
     }
@@ -300,7 +313,8 @@ int do_poll(const char *path, struct fuse_file_info *fi,
 } // namespace
 
 int main(int argc, char *argv[]) {
-    fuse_args args = FUSE_ARGS_INIT(argc, argv);
+    // Log level is configurable via SPDLOG_LEVEL, e.g. SPDLOG_LEVEL=debug
+    spdlog::cfg::load_env_levels();
 
     fuse_operations operations = {
         .getattr = do_getattr,
