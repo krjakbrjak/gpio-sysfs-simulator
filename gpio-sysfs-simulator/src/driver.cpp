@@ -1,51 +1,33 @@
 #include "driver.h"
-#include <algorithm>
 #include <cctype>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <locale>
-#include <spdlog/spdlog.h>
-#include <sys/stat.h>
-#include <sys/types.h>
+#include <ranges>
 
 namespace {
-inline void ltrim(std::string &s) {
-    s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }));
-}
-
-inline void rtrim(std::string &s) {
-    s.erase(std::find_if(s.rbegin(), s.rend(), [](unsigned char ch) {
-                return !std::isspace(ch);
-            }).base(),
-            s.end());
-}
-
-std::string trim(const char *buffer, std::size_t size) {
-    auto value = std::string{buffer, buffer + size};
-    ltrim(value);
-    rtrim(value);
+std::string_view trim(std::string_view value) {
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) {
+        value.remove_prefix(1);
+    }
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+        value.remove_suffix(1);
+    }
     return value;
 }
 
-const char *IN_DIRECTION = "in";
-const char *OUT_DIRECTION = "out";
+constexpr std::string_view IN_DIRECTION = "in";
+constexpr std::string_view OUT_DIRECTION = "out";
 } // namespace
 
 namespace gpio {
-::gpio::Direction from_string(const char *buffer, std::size_t size) {
-    if (auto value = trim(buffer, size); value == IN_DIRECTION) {
+std::expected<::gpio::Direction, Error> from_string(std::string_view value) {
+    if (auto trimmed = trim(value); trimmed == IN_DIRECTION) {
         return ::gpio::Direction::Input;
-    } else if (value == OUT_DIRECTION) {
+    } else if (trimmed == OUT_DIRECTION) {
         return ::gpio::Direction::Output;
     }
-    throw std::runtime_error("Wrong value!");
+    return std::unexpected{Error::InvalidDirection};
 }
 
-std::string to_string(::gpio::Direction direction) {
+std::string_view to_string(::gpio::Direction direction) {
     switch (direction) {
     case ::gpio::Direction::Input:
         return IN_DIRECTION;
@@ -65,68 +47,71 @@ Direction Pin::get_direction() const {
     return m_direction;
 }
 
-void Pin::set_value(bool value) {
-    if (get_direction() == Direction::Input) {
-        throw std::runtime_error("Pin is configured as input");
+std::expected<void, Error> Pin::set_value(bool value) {
+    if (m_direction == Direction::Input) {
+        return std::unexpected{Error::PinIsInput};
     }
     m_value = value;
+    return {};
 }
 
 bool Pin::get_value() const {
     return m_value;
 }
 
-Driver *Driver::s_instance = nullptr;
-std::once_flag Driver::s_once;
-
-Driver &Driver::get() {
-    std::call_once(s_once, &Driver::create);
-    return *s_instance;
-}
-
-void Driver::create() {
-    s_instance = new Driver{};
-}
-
-Driver::Driver() = default;
-
-Driver::~Driver() {
-    for (auto [number, pin] : m_pins) {
-        unexport_pin(number);
+std::expected<void, Error> Driver::export_pin(uint32_t pin) {
+    if (m_pins.contains(pin)) {
+        return std::unexpected{Error::AlreadyExported};
     }
-}
-
-void Driver::export_pin(uint32_t pin) {
     m_pins[pin] = Pin{};
-    set_direction(pin, Direction::Output);
-    set_value(pin, false);
+    return {};
 }
 
-void Driver::unexport_pin(uint32_t pin) {
-    m_pins.erase(pin);
+std::expected<void, Error> Driver::unexport_pin(uint32_t pin) {
+    if (m_pins.erase(pin) == 0) {
+        return std::unexpected{Error::NotExported};
+    }
+    return {};
 }
 
-void Driver::set_direction(uint32_t pin, Direction direction) {
-    m_pins.at(pin).set_direction(direction);
+bool Driver::is_exported(uint32_t pin) const {
+    return m_pins.contains(pin);
 }
 
-Direction Driver::get_direction(uint32_t pin) const {
-    return m_pins.at(pin).get_direction();
+std::expected<void, Error> Driver::set_direction(uint32_t pin, Direction direction) {
+    auto it = m_pins.find(pin);
+    if (it == m_pins.end()) {
+        return std::unexpected{Error::NotExported};
+    }
+    it->second.set_direction(direction);
+    return {};
 }
 
-void Driver::set_value(uint32_t pin, bool value) {
-    m_pins.at(pin).set_value(value);
+std::expected<Direction, Error> Driver::get_direction(uint32_t pin) const {
+    auto it = m_pins.find(pin);
+    if (it == m_pins.end()) {
+        return std::unexpected{Error::NotExported};
+    }
+    return it->second.get_direction();
 }
 
-bool Driver::get_value(uint32_t pin) const {
-    return m_pins.at(pin).get_value();
+std::expected<void, Error> Driver::set_value(uint32_t pin, bool value) {
+    auto it = m_pins.find(pin);
+    if (it == m_pins.end()) {
+        return std::unexpected{Error::NotExported};
+    }
+    return it->second.set_value(value);
+}
+
+std::expected<bool, Error> Driver::get_value(uint32_t pin) const {
+    auto it = m_pins.find(pin);
+    if (it == m_pins.end()) {
+        return std::unexpected{Error::NotExported};
+    }
+    return it->second.get_value();
 }
 
 std::vector<uint32_t> Driver::get_pins() const {
-    std::vector<uint32_t> ret;
-    for (auto [pin, data] : m_pins) {
-        ret.push_back(pin);
-    }
-    return ret;
+    return m_pins | std::views::keys | std::ranges::to<std::vector>();
 }
 } // namespace gpio

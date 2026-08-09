@@ -1,41 +1,55 @@
+#!/usr/bin/env python3
+"""Watch GPIO pins for value changes.
+
+Uses the same poll(POLLPRI | POLLERR) pattern as clients written for the
+real /sys/class/gpio interface, so it works against both the simulator
+and actual hardware.
+"""
+
 import argparse
+import contextlib
 import os
 import select
+from pathlib import Path
 
-def create_file_descriptor(file_path):
-    file_descriptor = os.open(file_path, os.O_RDONLY | os.O_NONBLOCK)
-    return file_descriptor
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("-p", "--pins", nargs="+", help="Pins to watch", required=True)
-    parser.add_argument("-m", "--mount", help="Mount point", required=True)
-
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-p", "--pins", nargs="+", type=int, required=True, help="Pins to watch")
+    parser.add_argument("-m", "--mount", type=Path, required=True, help="Mount point")
     args = parser.parse_args()
 
-    mapping = {}
-    epoll = select.epoll()
-    for pin in args.pins:
-        with open(os.path.join(args.mount, "export"), 'w') as f:
-            f.writelines([pin])
-        with open(os.path.join(args.mount, f"gpio{pin}", "direction"), 'w') as f:
-            f.writelines(["out"])
-        path = os.path.join(args.mount, f"gpio{pin}", "value")
-        file_descriptor = create_file_descriptor(path)
-        mapping.update({file_descriptor: path})
-        epoll.register(file_descriptor, select.EPOLLIN | select.EPOLLET)
-
+    poller = select.poll()
+    watchers: dict[int, Path] = {}
+    exported: list[int] = []
     try:
-        print(f"Listening for events on pins: [{', '.join(args.pins)}]")
-        while True:
-            events = epoll.poll()
+        for pin in args.pins:
+            if not (args.mount / f"gpio{pin}").exists():
+                (args.mount / "export").write_text(f"{pin}\n")
+                exported.append(pin)
+            (args.mount / f"gpio{pin}" / "direction").write_text("out\n")
 
-            for fileno, event in events:
-                if event & select.EPOLLIN or event & select.EPOLLET:
-                    with open(mapping[fileno]) as f:
-                        data = f.read()
-                        print(f"Read data from file {mapping[fileno]}: {data}")
+            path = args.mount / f"gpio{pin}" / "value"
+            fd = os.open(path, os.O_RDONLY)
+            os.read(fd, 16)  # sysfs requires a read before polling for edges
+            poller.register(fd, select.POLLPRI | select.POLLERR)
+            watchers[fd] = path
+
+        print(f"Listening for events on pins: {args.pins}")
+        while True:
+            for fd, _ in poller.poll():
+                value = os.pread(fd, 16, 0).decode().strip()
+                print(f"{watchers[fd]}: {value}")
+    except KeyboardInterrupt:
+        pass
     finally:
-        for fd, _ in mapping.items():
-            epoll.unregister(fd)
-        epoll.close()
+        for fd in watchers:
+            os.close(fd)
+        # Unexport only the pins this run exported, leave the rest as found
+        for pin in exported:
+            with contextlib.suppress(OSError):
+                (args.mount / "unexport").write_text(f"{pin}\n")
+
+
+if __name__ == "__main__":
+    main()
