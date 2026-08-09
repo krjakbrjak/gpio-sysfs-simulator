@@ -164,7 +164,7 @@ int do_read(const char *path, char *buffer, size_t size, off_t offset, struct fu
         return -ENOENT;
     }
 
-    return -1;
+    return -ENOENT;
 }
 
 int do_write(const char *path, const char *buffer, size_t size, off_t offset,
@@ -177,44 +177,62 @@ int do_write(const char *path, const char *buffer, size_t size, off_t offset,
     if (filename == EXPORT_PATH) {
         try {
             auto pin = std::stoi(std::string{buffer, buffer + size});
+            if (pin < 0) {
+                return -EINVAL;
+            }
+            if (driver.is_exported(pin)) {
+                return -EBUSY;
+            }
             driver.export_pin(pin);
             return size;
         } catch (...) {
-            return -1;
+            return -EINVAL;
         }
     } else if (filename == UNEXPORT_PATH) {
         try {
             auto pin = std::stoi(std::string{buffer, buffer + size});
+            if (pin < 0 || !driver.is_exported(pin)) {
+                return -EINVAL;
+            }
             driver.unexport_pin(pin);
             return size;
         } catch (...) {
-            return -1;
+            return -EINVAL;
         }
     } else if (std::smatch match; std::regex_search(filename, match, VALUE_PATTERN)) {
         try {
             auto pin = std::stoi(match[1]);
+            if (!driver.is_exported(pin)) {
+                return -ENOENT;
+            }
+            if (driver.get_direction(pin) == ::gpio::Direction::Input) {
+                return -EPERM;
+            }
             if (auto value = std::stoi(std::string{buffer, buffer + size}); driver.get_value(pin) != value) {
                 driver.set_value(pin, value);
                 notify(context, path);
             }
             return size;
         } catch (...) {
-            return -1;
+            return -EINVAL;
         }
     } else if (std::smatch match; std::regex_search(filename, match, DIRECTION_PATTERN)) {
         try {
             auto pin = std::stoi(match[1]);
+            if (!driver.is_exported(pin)) {
+                return -ENOENT;
+            }
             if (auto value = ::gpio::from_string(buffer, size); driver.get_direction(pin) != value) {
                 driver.set_direction(pin, value);
                 notify(context, path);
             }
             return size;
         } catch (...) {
-            return -1;
+            return -EINVAL;
         }
     }
 
-    return -1;
+    return -ENOENT;
 }
 
 int do_open(const char *path, struct fuse_file_info *fi) {
